@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BGV noise estimator</title>
+<style>
+  :root {
+    --bg: #fbfbfa; --panel: #fff; --ink: #1c1b1a; --muted: #6b6864;
+    --line: #e4e1dc; --accent: #6300ff; --accent-soft: #f1e9ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #17171a; --panel: #1f1f23; --ink: #ececea; --muted: #9b9790;
+      --line: #32323a; --accent: #b388ff; --accent-soft: #2a2140;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { padding: 28px 16px 8px; max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; font-weight: 600; }
+  header p { margin: 0; color: var(--muted); font-size: 14px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid;
+         grid-template-columns: 260px 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 16px; }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+              color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 3px; }
+  input[type=text], input[type=number], textarea, select {
+    width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--ink); font-family: var(--mono); font-size: 13px; }
+  textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
+  .check { display: flex; align-items: center; gap: 7px; margin-top: 10px;
+           font-size: 13px; color: var(--ink); }
+  .check input { margin: 0; accent-color: var(--accent); }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 7px;
+           padding: 9px 16px; font-size: 14px; font-weight: 500; cursor: pointer; }
+  button:hover { filter: brightness(1.1); }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tab { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line);
+         background: transparent; color: var(--muted); font-size: 13px; }
+  .tab[aria-selected=true] { background: var(--accent-soft); color: var(--accent);
+                             border-color: transparent; font-weight: 600; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+  .examples button { background: transparent; color: var(--muted); border: 1px solid var(--line);
+                     font-size: 12px; padding: 4px 9px; font-family: var(--mono); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+           gap: 10px; margin: 14px 0; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .card .k { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .card .v { font-family: var(--mono); font-size: 18px; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11px;
+       text-transform: uppercase; letter-spacing: .05em; padding: 5px 8px;
+       border-bottom: 1px solid var(--line); }
+  td { padding: 4px 8px; border-bottom: 1px solid var(--line); font-family: var(--mono); }
+  td.text { font-family: inherit; }
+  td.win { color: var(--accent); font-weight: 600; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+  .err { color: #c0392b; font-family: var(--mono); font-size: 13px; white-space: pre-wrap; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  h3 { font-size: 15px; margin: 22px 0 2px; }
+  .sub { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  code { font-family: var(--mono); font-size: 12px; background: var(--accent-soft);
+         padding: 1px 4px; border-radius: 3px; color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>BGV noise estimator</h1>
+  <p>Average-case variance of the critical quantity, accounting for ciphertext dependencies.</p>
+</header>
+
+<main>
+  <form class="panel" id="params">
+    <h2>Parameters</h2>
+    <label for="n">ring dimension n</label>
+    <select id="n"><option>4096</option><option selected>8192</option>
+      <option>16384</option><option>32768</option><option>65536</option></select>
+    <label for="t">plaintext modulus t</label>
+    <input type="number" id="t" value="65537">
+    <label for="sigma">error sigma</label>
+    <input type="number" id="sigma" value="3.19" step="0.01">
+    <label for="hamming">key Hamming weight <span class="sub">(empty: Vs = 2/3)</span></label>
+    <input type="number" id="hamming" placeholder="ternary">
+    <label for="D">tail parameter D</label>
+    <input type="number" id="D" value="8" step="0.5">
+    <label for="alpha">alpha (Lemma 3)</label>
+    <input type="number" id="alpha" value="0.01" step="0.001">
+    <div class="check"><input type="checkbox" id="margin" checked>
+      <span>margin eps = 6&alpha; (Remark 2)</span></div>
+    <p class="note">Every product uses the factor proved in the paper: 4n Vms&sup2; for a
+      squaring or two dependent ciphertexts (Thms 2 and 3), 2n Vms&sup2; for a ciphertext
+      times a rotation of itself (Thm 4) or two independent ones (Thm 1).</p>
+  </form>
+
+  <section>
+    <div class="panel">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" id="tab-poly" role="tab" aria-selected="true">Polynomial</button>
+        <button type="button" class="tab" id="tab-circ" role="tab" aria-selected="false">Circuit</button>
+      </div>
+
+      <div id="pane-poly">
+        <label for="poly">f(x)</label>
+        <input type="text" id="poly" value="16x^5 - 20x^3 + 5x">
+        <div class="examples">
+          <button type="button" data-poly="x^2">x^2</button>
+          <button type="button" data-poly="x^7">x^7</button>
+          <button type="button" data-poly="x^3 + x^2 + 128x">x^3+x^2+128x</button>
+          <button type="button" data-poly="16x^5 - 20x^3 + 5x">T5</button>
+          <button type="button" data-poly="x^8 + x^7 + x^6 + x^5">g</button>
+          <button type="button" data-poly="10x^20 + 10x^16 + 10x^3">h1</button>
+          <button type="button" data-poly="10x^20 + 10x^15">h2</button>
+          <button type="button" data-poly="BSGS(10x^20 + 10x^15)">BSGS(...)</button>
+          <button type="button" data-poly="SM(x^7)">SM(...)</button>
+        </div>
+      </div>
+
+      <div id="pane-circ" hidden>
+        <label for="circ">circuit</label>
+        <textarea id="circ">y = x*x + 128*x
+out = y * rot(y, 5)</textarea>
+        <p class="note">Undeclared names are fresh ciphertexts. Available:
+          <code>+</code> <code>-</code> <code>*</code> <code>**</code> (or <code>^</code>), integer scalars,
+          <code>rot(c, k)</code>, <code>ms(c)</code>. Either box also takes a command naming
+          the algorithm: <code>SM(16x^5 - 20x^3 + 5x)</code> or <code>BSGS(x^20 + x^15)</code>.</p>
+        <p class="note"><code>ms(c)</code> is the modulus switch, <code>rot(c, k)</code> is the
+          automorphism x &rarr; x<sup>k</sup> (k odd) followed by one key switch. Consecutive
+          rotations are treated as a single rotation, with one final key switch. A rotation
+          by k &equiv; 1 mod 2n is the identity and is not applied.</p>
+        <div class="examples">
+          <button type="button" data-circ="out = c*c">squaring</button>
+          <button type="button" data-circ="out = c * rot(c,5)">c &middot; rot(c)</button>
+          <button type="button" data-circ="out = a*b">independent</button>
+          <button type="button" data-circ="y = x*x&#10;z = y*y&#10;out = z*z">depth 3</button>
+        </div>
+      </div>
+
+      <p style="margin:16px 0 0"><button type="button" id="go">Estimate</button></p>
+    </div>
+
+    <div id="out"></div>
+  </section>
+</main>
+
+<script>
+// Every number on this page comes from the Python package: the page sends the
+// question to the local server (python3 -m bgv_noise_repo.server) and only
+// displays the report it gets back.
+const API = "/api/estimate";
+const $ = id => document.getElementById(id);
+let mode = "polynomial";
+let ownHash = "";
+let pending = 0;          // only the answer to the latest question is shown
+
+$("tab-poly").onclick = () => setMode("polynomial");
+$("tab-circ").onclick = () => setMode("circuit");
+function setMode(m) {
+  mode = m;
+  $("tab-poly").setAttribute("aria-selected", m === "polynomial");
+  $("tab-circ").setAttribute("aria-selected", m === "circuit");
+  $("pane-poly").hidden = m !== "polynomial";
+  $("pane-circ").hidden = m === "polynomial";
+}
+document.querySelectorAll("[data-poly]").forEach(b =>
+  b.onclick = () => { $("poly").value = b.dataset.poly; run(); });
+document.querySelectorAll("[data-circ]").forEach(b =>
+  b.onclick = () => { $("circ").value = b.dataset.circ; run(); });
+$("go").onclick = run;
+$("poly").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+
+const f2 = x => (x === null || x === undefined) ? "" : Number(x).toFixed(2);
+
+const esc = s => String(s).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+
+function readParams() {
+  const hamming = $("hamming").value ? +$("hamming").value : null;
+  return {
+    n: +$("n").value, t: +$("t").value, sigma: +$("sigma").value,
+    hamming: hamming,
+    D: +$("D").value, alpha: +$("alpha").value,
+    margin: $("margin").checked,
+  };
+}
+
+function fail(msg) {
+  $("out").innerHTML = `<div class="panel"><p class="err">${esc(msg)}</p></div>`;
+}
+
+const NO_SERVER =
+  "The page could not reach the estimator.\n\n"
+  + "It computes nothing by itself: start the server from the folder that "
+  + "contains bgv_noise_repo/ and web/,\n\n"
+  + "    python3 -m bgv_noise_repo.server\n\n"
+  + "then open http://localhost:8000 (not the file itself).";
+
+async function run() {
+  if (location.protocol === "file:") { fail(NO_SERVER); return; }
+  const input = mode === "polynomial" ? $("poly").value : $("circ").value;
+  const p = readParams();
+  try { writeHash(p, input); } catch (e) {}     // never fatal
+  const ticket = ++pending;
+  $("go").disabled = true;
+  $("go").textContent = "Estimating…";
+  try {
+    // SM(f) / BSGS(f) in either box are recognised by the server
+    const resp = await fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ mode: mode, input: input }, p)),
+    });
+    const answer = await resp.json();
+    if (ticket !== pending) return;             // a newer question is on its way
+    if (answer.ok) $("out").innerHTML = render(answer.result);
+    else fail(answer.error);
+  } catch (e) {
+    if (ticket === pending) fail(NO_SERVER + "\n\n(" + (e.message || e) + ")");
+  } finally {
+    if (ticket === pending) {
+      $("go").disabled = false;
+      $("go").textContent = "Estimate";
+    }
+  }
+}
+
+// --- shareable links: the whole state lives in the URL fragment ------------
+function writeHash(p, input) {
+  const q = new URLSearchParams();
+  q.set("m", mode === "polynomial" ? "p" : "c");
+  q.set("i", input);
+  q.set("n", p.n);
+  if (p.t !== 65537) q.set("t", p.t);
+  if (p.sigma !== 3.19) q.set("s", p.sigma);
+  if (p.hamming) q.set("h", p.hamming);
+  if (p.D !== 8) q.set("D", p.D);
+  if (p.alpha !== 0.01) q.set("a", p.alpha);
+  if (!p.margin) q.set("nomargin", "1");
+  const h = "#" + q.toString();
+  ownHash = h;
+  history.replaceState(null, "", h);
+}
+
+function readHash() {
+  if (!location.hash.length) return false;
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (!q.has("i")) return false;
+  setMode(q.get("m") === "c" ? "circuit" : "polynomial");
+  (mode === "polynomial" ? $("poly") : $("circ")).value = q.get("i");
+  if (q.has("n")) $("n").value = q.get("n");
+  if (q.has("t")) $("t").value = q.get("t");
+  if (q.has("s")) $("sigma").value = q.get("s");
+  if (q.has("h")) $("hamming").value = q.get("h");
+  if (q.has("D")) $("D").value = q.get("D");
+  if (q.has("a")) $("alpha").value = q.get("a");
+  $("margin").checked = !q.has("nomargin");
+  return true;
+}
+
+function render(r) {
+  if (r.SM || r.BSGS) {
+    let html = "";
+    if (r.SM && r.BSGS) html += comparison(r);
+    for (const [name, title] of [["SM", "Square and multiply"],
+                                 ["BSGS", "Baby-step giant-step"]]) {
+      if (r[name]) html += section(title, r[name]);
+    }
+    return html;
+  }
+  return section("Circuit", r);
+}
+
+// F in Var = F n Vms^2, the quantity the paper tabulates
+function factorF(rep) {
+  return rep.variance / (rep.params.n * Math.pow(2, 2 * rep.params.log2_Vms));
+}
+
+// side by side: what the choice of algorithm actually costs
+function comparison(r) {
+  const sm = r.SM, bs = r.BSGS;
+  const rows = [
+    ["multiplicative depth",       sm.depth, bs.depth, 0, ""],
+    ["ciphertext multiplications", sm.multiplications, bs.multiplications, 0, ""],
+    ["log2 Var(nu)",               sm.log2_variance, bs.log2_variance, 2, "bits"],
+    ["factor F in F n Vms^2",      factorF(sm), factorF(bs), 2, ""],
+    ["noise bound D sqrt(2V)",     sm.noise_bound_bits, bs.noise_bound_bits, 2, "bits"],
+    ["smallest safe modulus q",    sm.min_log2_q, bs.min_log2_q, 2, "bits"],
+    ["moduli in the chain",        sm.chain.num_moduli, bs.chain.num_moduli, 0, ""],
+    ["log2 q, Sec. 6.2 bounds",    sm.chain.log2_q, bs.chain.log2_q, 1, "bits"],
+    ["log2 q, NTT primes",         sm.chain.log2_q_ntt, bs.chain.log2_q_ntt, 1, "bits"],
+  ];
+
+  const body = rows.map(([label, a, b, digits, unit]) => {
+    const d = b - a;
+    const same = Math.abs(d) < 5e-3;
+    const win = v => `<td${!same && v === Math.min(a, b) ? ' class="win"' : ""}>` +
+                     v.toFixed(digits) + "</td>";
+    const diff = same ? '<td class="sub">equal</td>'
+      : `<td>${d > 0 ? "+" : "−"}${Math.abs(d).toFixed(digits)}` +
+        (unit ? " " + unit : "") + "</td>";
+    return `<tr><td class="text">${label}</td>${win(a)}${win(b)}${diff}</tr>`;
+  }).join("");
+
+  const c = r.choice;
+  // the paper's own criterion, stated as such: the table below is the measurement
+  const verdict = !c ? ""
+    : c.recommended === "depends" ? "Sec. 5.2: <strong>it depends</strong>"
+    : "Sec. 5.2 recommends <strong>" + c.recommended + "</strong>";
+  const axes = c ? Object.entries(c.axes).map(([k, v]) => k + ": " + v).join(", ") : "";
+  const head = c ? `<p style="margin:0 0 10px">${verdict}
+      <span class="sub">&nbsp; ${axes}</span><br>
+      <span class="sub">${esc(c.why)}</span></p>` : "";
+
+  return `<div class="panel" style="margin-top:16px">
+    <h2>SM vs BSGS</h2>
+    ${head}
+    <table><tr><th>quantity</th><th>SM</th><th>BSGS</th><th>BSGS &minus; SM</th></tr>
+    ${body}</table>
+    <p class="note">The highlighted value is the smaller of the two, and the last two
+      rows are the whole ciphertext modulus summed over the chain: first the bounds of
+      Sec. 6.2, then the primes a library would really instantiate, each the smallest
+      NTT-friendly one above its bound. Sec. 5.2 weighs depth, noise and the number of
+      ciphertext multiplications against each other, so no single number decides it.</p>
+  </div>`;
+}
+
+function section(title, rep) {
+  const chain = ch => `<table><tr><th>prime</th>${
+    ch.primes_bits.map(p => `<td>${p.name}</td>`).join("")}</tr><tr><th>bits</th>${
+    ch.primes_bits.map(p => `<td>${p.bits.toFixed(1)}</td>`).join("")}</tr></table>`;
+  const chainNtt = ch => `<table><tr><th>prime</th>${
+    ch.primes_ntt.map(p => `<td>${p.name}</td>`).join("")}</tr><tr><th>bits</th>${
+    ch.primes_ntt.map(p => `<td>${p.bits.toFixed(1)}</td>`).join("")}</tr><tr><th>value</th>${
+    ch.primes_ntt.map(p => `<td style="font-size:11px">${p.prime}</td>`).join("")}</tr></table>`;
+
+  let closed = "";
+  if (rep.closed_form) {
+    closed = `<h3 style="font-size:13px">Closed-form bounds from the paper</h3><table>
+      <tr><th>result</th><th>log2 Var</th><th>formula</th></tr>` +
+      Object.entries(rep.closed_form).map(([k, b]) =>
+        `<tr><td class="text">${k}</td><td>${b.log2_variance === null ? "n/a" : f2(b.log2_variance)}</td>
+         <td style="font-size:12px">${esc(b.formula)}${b.note ? "<br><span class='sub'>" + esc(b.note) + "</span>" : ""}</td></tr>`
+      ).join("") + "</table>";
+  }
+
+  const unused = rep.unused_steps
+    ? `, ${rep.unused_steps} of them, in grey, not used by the output` : "";
+  const trace = `<details><summary>noise trace (${rep.trace.length} steps${unused})</summary>
+    <table><tr><th>operation</th><th>detail</th><th>level</th><th>log2 var</th></tr>` +
+    rep.trace.map(s => `<tr${s.used === false ? ' style="opacity:.45"' : ""}><td class="text">${s.op}</td>
+      <td style="font-size:12px">${esc(s.detail)}</td><td>${s.level}</td>
+      <td>${s.log2_var === null ? "zero" : f2(s.log2_var)}</td></tr>`).join("") + "</table></details>";
+
+  return `<div class="panel" style="margin-top:16px">
+    <h2>${title}</h2>
+    <div class="cards">
+      <div class="card"><div class="k">mult. depth</div><div class="v">${rep.depth}</div></div>
+      <div class="card"><div class="k">ct multiplications</div><div class="v">${rep.multiplications}</div></div>
+      <div class="card"><div class="k">log2 variance</div><div class="v">${f2(rep.log2_variance)}</div></div>
+      <div class="card"><div class="k">noise bound</div><div class="v">2^${f2(rep.noise_bound_bits)}</div></div>
+      <div class="card"><div class="k">smallest q</div><div class="v">2^${f2(rep.min_log2_q)}</div></div>
+      <div class="card"><div class="k">decryption failure</div><div class="v">${
+        rep.failure_probability_log2 === null ? "&lt; 2^-1074"
+        : "2^" + rep.failure_probability_log2.toFixed(0)}</div></div>
+    </div>
+    <h3 style="font-size:13px">Modulus chain &mdash; Sec. 6.2
+      <span class="sub">&nbsp; ${rep.chain.num_moduli} primes, log2 q = ${rep.chain.log2_q.toFixed(1)}</span></h3>
+    ${chain(rep.chain)}
+    <h3 style="font-size:13px">The same chain as NTT primes
+      <span class="sub">&nbsp; log2 q = ${rep.chain.log2_q_ntt.toFixed(1)}</span></h3>
+    ${chainNtt(rep.chain)}
+    <h3 style="font-size:13px">One size for the intermediate primes
+      <span class="sub">&nbsp; log2 q = ${rep.chain_uniform.log2_q.toFixed(1)},
+        as NTT primes ${rep.chain_uniform.log2_q_ntt.toFixed(1)}</span></h3>
+    ${chain(rep.chain_uniform)}
+    <p class="note">${rep.depth === 0
+      ? "Without multiplications there is no intermediate prime, so this is the chain above."
+      : `p_1, &hellip;, p_${rep.depth} all take the size of the largest of them in the
+         chain above, so a library can use primes of a single size; p_0 and
+         p_${rep.depth + 1} keep theirs.`}</p>
+    ${closed}
+    ${trace}
+  </div>`;
+}
+
+// a link pasted into an already-open tab must take effect too
+addEventListener("hashchange", () => {
+  if (location.hash !== ownHash && readHash()) run();
+});
+
+readHash();
+run();
+</script>
+</body>
+</html>
