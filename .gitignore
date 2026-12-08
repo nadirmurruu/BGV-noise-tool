@@ -1,0 +1,10 @@
+# the draft paper is not part of the repository
+*.pdf
+paper/
+
+__pycache__/
+*.py[cod]
+.DS_Store
+.claude/
+public/
+.Rhistory
